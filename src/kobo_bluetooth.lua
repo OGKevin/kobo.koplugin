@@ -2031,6 +2031,16 @@ function KoboBluetooth:refreshDeviceOptionsMenu(menu_widget, device_info)
 end
 
 ---
+--- Redraws KOReader's menu if it is still open. The menu redraws itself right
+--- after a tap, which is too early for an enable that completes asynchronously.
+--- @param touchmenu_instance table|nil Menu that invoked the callback
+function KoboBluetooth:_refreshTouchMenu(touchmenu_instance)
+    if touchmenu_instance and UIManager:isWidgetShown(touchmenu_instance.show_parent) then
+        touchmenu_instance:updateItems()
+    end
+end
+
+---
 --- Registers Bluetooth submenu under Network settings.
 --- Only adds menu if device is supported.
 --- @param menu_items table Menu items table to populate.
@@ -2048,11 +2058,13 @@ function KoboBluetooth:addToMainMenu(menu_items)
                 checked_func = function()
                     return self:isBluetoothEnabled()
                 end,
-                callback = function()
+                callback = function(touchmenu_instance)
                     if self:isBluetoothEnabled() then
                         self:turnBluetoothOff()
                     else
-                        self:turnBluetoothOn()
+                        self:turnBluetoothOn(false, function()
+                            self:_refreshTouchMenu(touchmenu_instance)
+                        end)
                     end
                 end,
             },

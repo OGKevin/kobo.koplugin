@@ -297,6 +297,44 @@ describe("Clara2EBluetooth", function()
         assert.are.equal(0, #UIManager._send_event_calls)
     end)
 
+    describe("menu toggle", function()
+        local menu
+        local updates
+
+        local function tapToggle(instance)
+            local menu_items = {}
+            instance:addToMainMenu(menu_items)
+            menu_items.bluetooth.sub_item_table[1].callback(menu)
+        end
+
+        before_each(function()
+            updates = 0
+            menu = {
+                show_parent = {},
+                updateItems = function()
+                    updates = updates + 1
+                end,
+            }
+        end)
+
+        it("should redraw the open menu once Bluetooth is up", function()
+            UIManager:show(menu.show_parent)
+            tapToggle(newInstance())
+            assert.are.equal(0, updates)
+
+            UIManager:executeScheduledTasks()
+            assert.are.equal(1, updates)
+        end)
+
+        it("should not touch a menu that was closed meanwhile", function()
+            tapToggle(newInstance())
+            UIManager:executeScheduledTasks()
+
+            assert.is_true(enabled)
+            assert.are.equal(0, updates)
+        end)
+    end)
+
     it("should turn Bluetooth off through the adapter", function()
         local instance = newInstance()
         enabled = true

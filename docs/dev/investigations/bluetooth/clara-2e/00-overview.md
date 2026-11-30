@@ -12,7 +12,8 @@ Once the stack is up, all [Libra 2 operations](../libra-2/02-operations.md) appl
 
 ## Sources
 
-These findings come from static analysis, not from measurements on a device:
+These findings come from static analysis. The resulting sequence was then run on a device, see
+[Device Test](#device-test).
 
 - Firmware 4.38.23852: `libnickel.so` (`NXPHciAttach`, `iMX6Netronix`, `WirelessWorkflowManager`)
   and the kernel configuration
@@ -64,3 +65,28 @@ plugin stops such a leftover before step 1.
 1. Set `Powered` to false
 2. Stop `bluetoothd` and `hciattach` and wait for them to exit
 3. Unload `sdio_bt_pwr`
+
+## Device Test
+
+Tested on 2026-11-30 on one Clara 2E with firmware 4.38.23852, KOReader v2026.07.2 and a Kobo
+Remote. The results are from KOReader's log, except for page turning, which the tester reported as
+working.
+
+| Test                                           | Result                                                 |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| Turn on with WiFi off                          | Bluetooth up after 4 to 5 seconds                      |
+| WiFi driver unloaded once Bluetooth is up      | Remote connects afterwards                             |
+| Turn off, then on again                        | Works                                                  |
+| Connected remote                               | Opened as `/dev/input/event3`, button presses received |
+| WiFi turned on with the remote connected       | Remote stays connected                                 |
+| WiFi turned off with the remote connected      | No disconnect logged in the 26 seconds until USB mode  |
+| Sleep (7 seconds) and wake with auto-resume    | Bluetooth up and remote opened 9 seconds after waking  |
+| KOReader enables WiFi while Bluetooth comes up | Both succeed, WiFi is left to KOReader                 |
+| USB mass storage mode with Bluetooth on        | Works                                                  |
+
+Not tested: returning to Nickel with Bluetooth on, long sleeps and their battery use, and remotes
+other than the Kobo Remote.
+
+## Known Issues
+
+Suspending while Bluetooth is still being enabled is not handled: the enable is not cancelled.

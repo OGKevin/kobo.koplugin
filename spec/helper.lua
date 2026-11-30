@@ -1605,6 +1605,16 @@ if not package.preload["ui/uimanager"] then
             self._allow_standby_calls = self._allow_standby_calls + 1
         end
 
+        function UIManager:isWidgetShown(widget)
+            for _, shown in ipairs(self._shown_widgets) do
+                if shown == widget then
+                    return true
+                end
+            end
+
+            return false
+        end
+
         function UIManager:forceRePaint()
             -- No-op in tests
         end
