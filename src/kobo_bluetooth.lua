@@ -15,6 +15,7 @@ local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDeviceHandler = require("src/lib/bluetooth/input_device_handler")
+local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local UiMenus = require("src/lib/bluetooth/ui_menus")
 local _ = require("gettext")
@@ -525,7 +526,7 @@ end
 
 ---
 --- True while the plugin may power the Wi-Fi function of the shared radio chip
---- for Bluetooth (MTK devices, from the start of an enable with Wi-Fi off
+--- for Bluetooth (MTK devices and Clara 2E, from the start of an enable with Wi-Fi off
 --- until the adapter is up and any power the plugin added is released).
 --- Other plugins that want Wi-Fi can read it and wait for the
 --- "BluetoothWifiReleased" event instead of racing the plugin.
@@ -545,6 +546,53 @@ function KoboBluetooth.setWifiBorrowed(borrowed)
     end
 end
 
+--- Polls before enabling Bluetooth, when KOReader is restoring Wi-Fi after a
+--- wake-up: how often to check that Wi-Fi is up, and for how many checks.
+KoboBluetooth.WIFI_RESTORE_POLL_SECONDS = 0.25
+KoboBluetooth.WIFI_RESTORE_MAX_POLLS = 40
+
+---
+--- Whether KOReader itself is bringing Wi-Fi up right now, so the plugin must
+--- neither power the chip nor turn anything off afterwards.
+--- NetworkListener:onResume runs restoreWifiAsync() plus a connectivity check
+--- when "auto restore Wi-Fi" is on; a pending connection means someone used
+--- NetworkMgr:enableWifi() / turnOnWifi().
+--- @param is_resume boolean True when called from the resume path
+--- @return boolean
+function KoboBluetooth:_isWifiBeingRestored(is_resume)
+    if NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check then
+        return true
+    end
+
+    return is_resume == true and NetworkMgr.wifi_was_on == true and G_reader_settings:isTrue("auto_restore_wifi")
+end
+
+---
+--- Waits (polling) until KOReader's Wi-Fi restore has powered the chip, then
+--- runs the callback. Gives up waiting after WIFI_RESTORE_MAX_POLLS and runs
+--- it anyway: the restore may have failed, and Bluetooth can still come up.
+--- @param poll_count number Polls done so far
+--- @param callback function Run once Wi-Fi is up or the wait is over
+function KoboBluetooth:_waitForWifiThen(poll_count, callback)
+    if NetworkMgr:isWifiOn() then
+        logger.dbg("KoboBluetooth: Wi-Fi is up after", poll_count, "polls")
+        callback()
+
+        return
+    end
+
+    if poll_count >= KoboBluetooth.WIFI_RESTORE_MAX_POLLS then
+        logger.warn("KoboBluetooth: Wi-Fi did not come up, enabling Bluetooth anyway")
+        callback()
+
+        return
+    end
+
+    UIManager:scheduleIn(KoboBluetooth.WIFI_RESTORE_POLL_SECONDS, function()
+        self:_waitForWifiThen(poll_count + 1, callback)
+    end)
+end
+
 ---
 --- Whether the Bluetooth processes run already. initWithPlugin starts them when
 --- it finds Bluetooth on, which can happen while the poll of an asynchronous
@@ -562,13 +610,16 @@ end
 --- started it owns it.
 --- @param is_resume boolean True if called from resume context, false for manual turn-on
 --- @param initial_wifi_was_on boolean Whether WiFi was on before Bluetooth enable
-function KoboBluetooth:_restoreWifiState(is_resume, initial_wifi_was_on)
+--- @param is_enabled boolean True if the adapter came up, false if the wait timed out
+function KoboBluetooth:_restoreWifiState(is_resume, initial_wifi_was_on, is_enabled)
     logger.dbg(
         "KoboBluetooth: nothing to restore for Wi-Fi",
         "is_resume:",
         is_resume,
         "initial_wifi_was_on:",
-        initial_wifi_was_on
+        initial_wifi_was_on,
+        "is_enabled:",
+        is_enabled
     )
 end
 
@@ -610,7 +661,7 @@ function KoboBluetooth:_pollForBluetoothEnabledAndRestoreWifi(
                 self.bluetooth_standby_prevented = false
             end
 
-            self:_restoreWifiState(is_resume, initial_wifi_was_on)
+            self:_restoreWifiState(is_resume, initial_wifi_was_on, false)
 
             return
         end
@@ -634,7 +685,7 @@ function KoboBluetooth:_pollForBluetoothEnabledAndRestoreWifi(
     if self.is_closed then
         logger.info("KoboBluetooth: Bluetooth enabled while the plugin is closed, the next init starts the processes")
         self.enable_completion_deferred = on_complete
-        self:_restoreWifiState(is_resume, initial_wifi_was_on)
+        self:_restoreWifiState(is_resume, initial_wifi_was_on, true)
 
         return
     end
@@ -654,7 +705,7 @@ function KoboBluetooth:_pollForBluetoothEnabledAndRestoreWifi(
         self.input_handler:autoOpenConnectedDevices(self.device_manager:getDevices())
     end
 
-    self:_restoreWifiState(is_resume, initial_wifi_was_on)
+    self:_restoreWifiState(is_resume, initial_wifi_was_on, true)
 
     if on_complete then
         logger.dbg("KoboBluetooth: executing on_complete callback")
@@ -2413,6 +2464,7 @@ end
 --- Factory method to create device-specific Bluetooth instance.
 --- Detects the device type and returns the appropriate implementation.
 --- For Libra 2 devices, returns Libra2Bluetooth subclass.
+--- For Clara 2E devices, returns Clara2EBluetooth subclass.
 --- For MTK devices, returns MTKBluetooth subclass.
 --- For unsupported devices, returns base KoboBluetooth instance.
 --- @return self Device-specific instance
@@ -2421,6 +2473,10 @@ function KoboBluetooth.create()
         local Libra2Bluetooth = require("src/lib/bluetooth/implementations/libra2_bluetooth")
 
         return Libra2Bluetooth:new()
+    elseif Device:isKobo() and Device.model == "Kobo_goldfinch" then
+        local Clara2EBluetooth = require("src/lib/bluetooth/implementations/clara2e_bluetooth")
+
+        return Clara2EBluetooth:new()
     elseif Device:isKobo() and Device.isMTK() then
         local MTKBluetooth = require("src/lib/bluetooth/implementations/mtk_bluetooth")
 

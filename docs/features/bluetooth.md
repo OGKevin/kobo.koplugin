@@ -7,6 +7,7 @@ KOReader.
 ## Supported devices
 
 - Kobo Libra 2
+- Kobo Clara 2E
 - Kobo Libra Colour
 - Kobo Clara BW / Colour
 - Kobo Elipsa 2E
