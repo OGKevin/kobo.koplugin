@@ -34,6 +34,11 @@ changes your WiFi preferences.
 On a boot where neither Kobo's own software nor KOReader has used WiFi or Bluetooth yet, the plugin
 loads the radio driver first; enabling Bluetooth then takes about ten seconds longer, once.
 
+On the Clara 2E the Bluetooth firmware is loaded by the WiFi driver. If WiFi is off, the plugin
+loads that driver (without starting a WiFi connection) and unloads it again once Bluetooth is up, so
+enabling Bluetooth takes several seconds. You can turn WiFi on and off afterwards without affecting
+Bluetooth.
+
 The plugin never turns off WiFi it did not power on itself:
 
 - If WiFi is already on, nothing is touched.

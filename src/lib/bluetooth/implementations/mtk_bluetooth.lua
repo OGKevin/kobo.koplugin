@@ -23,11 +23,6 @@ function MTKBluetooth:isDeviceSupported()
     return Device:isKobo() and Device.isMTK()
 end
 
---- Polls before enabling Bluetooth, when KOReader is restoring Wi-Fi after a
---- wake-up: how often to check that Wi-Fi is up, and for how many checks.
-MTKBluetooth.WIFI_RESTORE_POLL_SECONDS = 0.25
-MTKBluetooth.WIFI_RESTORE_MAX_POLLS = 40
-
 --- Polls after enabling Bluetooth: the number of 100 ms checks to wait for the
 --- adapter to report Powered. When the subprocess may fall back to the chip
 --- power-on handshake (about 2.5 s) and a second On(), the plugin waits longer.
@@ -37,22 +32,6 @@ MTKBluetooth.BLUETOOTH_ENABLE_MAX_POLLS_WITH_FALLBACK = 80
 --- Polls after enabling Bluetooth on a boot where the radio driver had to be
 --- loaded first: loader, firmware daemon, handshake and On() take about 12 s.
 MTKBluetooth.BLUETOOTH_ENABLE_MAX_POLLS_COLD_BOOT = 200
-
----
---- Whether KOReader itself is bringing Wi-Fi up right now, so the plugin must
---- neither power the chip nor turn anything off afterwards.
---- NetworkListener:onResume runs restoreWifiAsync() plus a connectivity check
---- when "auto restore Wi-Fi" is on; a pending connection means someone used
---- NetworkMgr:enableWifi() / turnOnWifi().
---- @param is_resume boolean True when called from the resume path
---- @return boolean
-function MTKBluetooth:_isWifiBeingRestored(is_resume)
-    if NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check then
-        return true
-    end
-
-    return is_resume == true and NetworkMgr.wifi_was_on == true and G_reader_settings:isTrue("auto_restore_wifi")
-end
 
 ---
 --- MTK-specific Bluetooth power-on logic.
@@ -207,32 +186,6 @@ function MTKBluetooth:turnBluetoothOn(is_resume, on_complete)
     }))
 
     self:emitBluetoothStateChangedEvent(true)
-end
-
----
---- Waits (polling) until KOReader's Wi-Fi restore has powered the chip, then
---- runs the callback. Gives up waiting after WIFI_RESTORE_MAX_POLLS and runs
---- it anyway: the restore may have failed, and On() can still succeed.
---- @param poll_count number Polls done so far
---- @param callback function Run once Wi-Fi is up or the wait is over
-function MTKBluetooth:_waitForWifiThen(poll_count, callback)
-    if NetworkMgr:isWifiOn() then
-        logger.dbg("MTKBluetooth: Wi-Fi is up after", poll_count, "polls")
-        callback()
-
-        return
-    end
-
-    if poll_count >= MTKBluetooth.WIFI_RESTORE_MAX_POLLS then
-        logger.warn("MTKBluetooth: Wi-Fi did not come up, enabling Bluetooth anyway")
-        callback()
-
-        return
-    end
-
-    UIManager:scheduleIn(MTKBluetooth.WIFI_RESTORE_POLL_SECONDS, function()
-        self:_waitForWifiThen(poll_count + 1, callback)
-    end)
 end
 
 ---
