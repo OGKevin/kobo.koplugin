@@ -68,9 +68,9 @@ plugin stops such a leftover before step 1.
 
 ## Device Test
 
-Tested on 2026-11-30 on one Clara 2E with firmware 4.38.23852, KOReader v2026.07.2 and a Kobo
-Remote. The results are from KOReader's log, except for page turning, which the tester reported as
-working.
+Tested from 2026-11-30 to 2026-12-05 in daily use on one Clara 2E with firmware 4.38.23852, KOReader
+v2026.07.2 and a Kobo Remote. The results of the first day are from KOReader's log. The tester
+reported page turning and the results of the following week.
 
 | Test                                           | Result                                                 |
 | ---------------------------------------------- | ------------------------------------------------------ |
@@ -83,9 +83,16 @@ working.
 | Sleep (7 seconds) and wake with auto-resume    | Bluetooth up and remote opened 9 seconds after waking  |
 | KOReader enables WiFi while Bluetooth comes up | Both succeed, WiFi is left to KOReader                 |
 | USB mass storage mode with Bluetooth on        | Works                                                  |
+| Returning to Nickel with Bluetooth on          | No issues                                              |
+| Exiting and re-entering KOReader               | No issues                                              |
+| Rebooting the Kobo                             | No issues                                              |
+| Long sleeps over a week                        | No issues, no increased battery use noticed            |
 
-Not tested: returning to Nickel with Bluetooth on, long sleeps and their battery use, and remotes
-other than the Kobo Remote.
+Once during the week the remote did not connect until Bluetooth was turned off and on again. The
+same happens with this remote on a stock Kobo without KOReader, so it does not appear to be caused
+by the plugin.
+
+Not tested: remotes other than the Kobo Remote.
 
 ## Known Issues
 
