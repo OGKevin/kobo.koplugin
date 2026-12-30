@@ -131,9 +131,9 @@ seconds after the plugin started enabling. At that point the plugin waited only 
 old daemons. It also reported the failure only after its 80-second wait ran out, and ignored Enable
 until then.
 
-On 2026-12-17 I tested a first fix, which waited 12 seconds after `SIGTERM` and then sent
-`SIGKILL`. `hciattach` was still in `tty_wait_until_sent` after 12 seconds, and `SIGKILL` ended it
-at once. Bluetooth came up, but the remote did not connect: each attempt failed at once with
+On 2026-12-17 I tested a first fix, which waited 12 seconds after `SIGTERM` and then sent `SIGKILL`.
+`hciattach` was still in `tty_wait_until_sent` after 12 seconds, and `SIGKILL` ended it at once.
+Bluetooth came up, but the remote did not connect: each attempt failed at once with
 `le-connection-abort-by-local`, an error that does not appear anywhere else in my logs. Once I
 turned Bluetooth off and on in KOReader, the remote connected within a second. I suspect that the
 new adapter was attached before the old `hci0` was gone, but the log did not show which adapters
@@ -142,9 +142,9 @@ existed.
 The next version killed the old daemons after 2 seconds and waited for the old `hci0` to go away.
 That `hci0` was already gone, only `hci0` was registered afterwards, and the remote was refused in
 the same way until I turned Bluetooth off and on. So a leftover adapter is not the cause. In that
-test the leftover `bluetoothd` also ignored `SIGTERM` (`wchan poll_schedule_timeout`). The
-leftover daemons were the plugin's own from an earlier KOReader session: Nickel had kept them
-running rather than starting its own.
+test the leftover `bluetoothd` also ignored `SIGTERM` (`wchan poll_schedule_timeout`). The leftover
+daemons were the plugin's own from an earlier KOReader session: Nickel had kept them running rather
+than starting its own.
 
 I still don't know why the remote is refused after a takeover. The plugin now turns Bluetooth off
 and on once after a takeover, which is what worked by hand every time (see [Turn On](#turn-on)). A
