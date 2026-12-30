@@ -278,21 +278,23 @@ function Subprocess.detachFromStorage()
 end
 
 ---
---- Checks whether a live user-space process is running the given program by
---- reading /proc/<pid>/cmdline directly from Lua instead of spawning pgrep.
---- Matches either the full argv[0] path or its basename.
+--- Lists the live user-space processes running the given program by reading
+--- /proc/<pid>/cmdline directly from Lua instead of spawning pgrep. Matches
+--- either the full argv[0] path or its basename.
 --- @param target string Program path or basename
---- @return boolean True if a matching live process exists
-function Subprocess.isProcessRunning(target)
+--- @return table Process ids as strings
+function Subprocess.findProcesses(target)
+    local pids = {}
+
     if type(target) ~= "string" or target == "" then
-        return false
+        return pids
     end
 
     local target_name = target:match("([^/]+)$") or target
     local ok, iterator, state = pcall(lfs.dir, Subprocess.PROC_DIR)
 
     if not ok then
-        return false
+        return pids
     end
 
     for entry in iterator, state do
@@ -304,13 +306,54 @@ function Subprocess.isProcessRunning(target)
                 local argv0_name = argv0:match("([^/]+)$") or argv0
 
                 if argv0 == target or argv0_name == target_name then
-                    return true
+                    table.insert(pids, entry)
                 end
             end
         end
     end
 
-    return false
+    return pids
+end
+
+---
+--- Checks whether a live user-space process is running the given program.
+--- See findProcesses for how processes are matched.
+--- @param target string Program path or basename
+--- @return boolean True if a matching live process exists
+function Subprocess.isProcessRunning(target)
+    return #Subprocess.findProcesses(target) > 0
+end
+
+---
+--- Describes the processes running the given program for the log: pid,
+--- scheduler state (D means stuck in the kernel) and the kernel function it
+--- waits in.
+--- @param target string Program path or basename
+--- @return table One "name pid N state S wchan F" string per process
+function Subprocess.describeProcesses(target)
+    local descriptions = {}
+
+    if type(target) ~= "string" or target == "" then
+        return descriptions
+    end
+
+    local name = target:match("([^/]+)$") or target
+
+    for _, pid in ipairs(Subprocess.findProcesses(target)) do
+        local dir = Subprocess.PROC_DIR .. "/" .. pid
+        -- The command name in parentheses may contain spaces: the state follows the last ")"
+        local stat = _readFile(dir .. "/stat") or ""
+        local process_state = stat:match("%)%s+(%S+)") or "?"
+        local wchan = _readFile(dir .. "/wchan") or ""
+
+        if wchan == "" or wchan == "0" then
+            wchan = "-"
+        end
+
+        table.insert(descriptions, string.format("%s pid %s state %s wchan %s", name, pid, process_state, wchan))
+    end
+
+    return descriptions
 end
 
 ---

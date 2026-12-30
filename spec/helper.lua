@@ -598,6 +598,14 @@ if not package.preload["src/lib/bluetooth/subprocess"] then
             return Subprocess._running_processes[target] == true
         end
 
+        function Subprocess.describeProcesses(target)
+            if not Subprocess.isProcessRunning(target) then
+                return {}
+            end
+
+            return { target .. " pid 1 state D wchan -" }
+        end
+
         function Subprocess.runDetached(argv)
             table.insert(Subprocess._run_detached_calls, argv)
 
@@ -1587,6 +1595,13 @@ if not package.preload["ui/uimanager"] then
 
         function UIManager:close(widget)
             table.insert(self._close_calls, { widget = widget })
+
+            -- A closed widget is not shown anymore
+            for i = #self._shown_widgets, 1, -1 do
+                if self._shown_widgets[i] == widget then
+                    table.remove(self._shown_widgets, i)
+                end
+            end
         end
 
         function UIManager:broadcastEvent(event)
@@ -1603,6 +1618,16 @@ if not package.preload["ui/uimanager"] then
 
         function UIManager:allowStandby()
             self._allow_standby_calls = self._allow_standby_calls + 1
+        end
+
+        function UIManager:isWidgetShown(widget)
+            for _, shown in ipairs(self._shown_widgets) do
+                if shown == widget then
+                    return true
+                end
+            end
+
+            return false
         end
 
         function UIManager:forceRePaint()

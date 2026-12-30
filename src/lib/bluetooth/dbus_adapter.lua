@@ -23,6 +23,9 @@ local function getAdapter()
     if Device.model == "Kobo_io" then
         logger.info("DbusAdapter: Loading Libra 2 adapter for Kobo Libra 2")
         adapter_instance = require("src/lib/bluetooth/adapters/libra2_adapter")
+    elseif Device.model == "Kobo_goldfinch" then
+        logger.info("DbusAdapter: Loading Clara 2E adapter for Kobo Clara 2E")
+        adapter_instance = require("src/lib/bluetooth/adapters/clara2e_adapter")
     elseif Device.isMTK() then
         logger.info("DbusAdapter: Loading MTK adapter for MTK-based Kobo device")
         adapter_instance = require("src/lib/bluetooth/adapters/mtk_adapter")

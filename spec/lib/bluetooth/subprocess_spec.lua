@@ -265,6 +265,44 @@ describe("Subprocess", function()
         end)
     end)
 
+    describe("describeProcesses", function()
+        before_each(function()
+            files = helper.createIOOpenMocker()
+            files.install()
+            lfs._clearFileStates()
+        end)
+
+        after_each(function()
+            files.uninstall()
+            files.clear()
+            lfs._clearFileStates()
+        end)
+
+        it("should report the state and wait channel of each matching process", function()
+            lfs._setDirectoryContents(Subprocess.PROC_DIR, { "1", "812", "813" })
+            files.setMockFile("/proc/1/cmdline", text_file("init\0"))
+            files.setMockFile("/proc/812/cmdline", text_file("/sbin/hciattach\0-n\0ttymxc1\0"))
+            files.setMockFile("/proc/812/stat", text_file("812 (hci attach) D 1 812 812 0 -1"))
+            files.setMockFile("/proc/812/wchan", text_file("hci_uart_tty_close"))
+            files.setMockFile("/proc/813/cmdline", text_file("hciattach\0"))
+            files.setMockFile("/proc/813/stat", text_file("813 (hciattach) S 1 813 813 0 -1"))
+            files.setMockFile("/proc/813/wchan", text_file("0"))
+
+            assert.same({
+                "hciattach pid 812 state D wchan hci_uart_tty_close",
+                "hciattach pid 813 state S wchan -",
+            }, Subprocess.describeProcesses("/sbin/hciattach"))
+        end)
+
+        it("should be empty when nothing matches", function()
+            lfs._setDirectoryContents(Subprocess.PROC_DIR, { "1" })
+            files.setMockFile("/proc/1/cmdline", text_file("init\0"))
+
+            assert.same({}, Subprocess.describeProcesses("hciattach"))
+            assert.same({}, Subprocess.describeProcesses(nil))
+        end)
+    end)
+
     describe("runDetached", function()
         it("should wait for the forked child", function()
             local mock, calls = make_posix_mock()

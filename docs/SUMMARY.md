@@ -83,4 +83,5 @@
       - [Turn On/Off Stack](./dev/investigations/bluetooth/libra-2/01-initialization.md)
       - [Operations](./dev/investigations/bluetooth/libra-2/02-operations.md)
       - [Connected Device Info](./dev/investigations/bluetooth/libra-2/03-input-device-mapping.md)
+    - [Clara 2E](./dev/investigations/bluetooth/clara-2e/00-overview.md)
   - [DRM Decryption](./dev/investigations/drm-decryption.md)

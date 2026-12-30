@@ -15,6 +15,7 @@ local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDeviceHandler = require("src/lib/bluetooth/input_device_handler")
+local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local UiMenus = require("src/lib/bluetooth/ui_menus")
 local _ = require("gettext")
@@ -77,6 +78,69 @@ KoboBluetooth.DIRECT_CONNECT_MAX_ATTEMPTS = 2
 KoboBluetooth.DIRECT_CONNECT_DISCOVERY_DELAY_TICKS = 4
 
 ---
+--- KOReader exit codes after which koreader.sh starts KOReader again at once
+--- (platform/kobo/koreader.sh: KO_RC_RESTART and KO_RC_USBMS). Bluetooth stays
+--- on for these. Every other exit hands the device to Nickel or powers it off.
+KoboBluetooth.EXIT_CODES_KEEPING_BLUETOOTH = { [85] = true, [86] = true }
+
+---
+--- Installs a hook on Device:exit, which reader.lua calls once UIManager has
+--- stopped and before the KOReader process ends. Without it the daemons that
+--- the plugin started keep running into Nickel: Nickel then sees Bluetooth as
+--- off and cannot turn it on, and the next KOReader start finds the daemons
+--- stuck (the launcher cuts the chip's power under them). Installed once per
+--- KOReader run; the hook calls the singleton KoboBluetooth.
+function KoboBluetooth:_installExitHook()
+    if Device._kobo_bluetooth_original_exit then
+        return
+    end
+
+    local original_exit = Device.exit
+    Device._kobo_bluetooth_original_exit = original_exit
+
+    Device.exit = function(device, ...)
+        local ok, err = pcall(self.onKOReaderExit, self, UIManager._exit_code)
+
+        if not ok then
+            logger.warn("KoboBluetooth: Turning Bluetooth off on exit failed:", err)
+        end
+
+        if original_exit then
+            return original_exit(device, ...)
+        end
+    end
+end
+
+---
+--- Turns Bluetooth off when KOReader exits for good (to Nickel, a reboot or a
+--- power-off), so that Nickel gets the chip in the state it expects. Bluetooth
+--- stays on when KOReader restarts or enters USB mode, as KOReader comes back
+--- straight after.
+--- @param exit_code number|nil UIManager's exit code
+function KoboBluetooth:onKOReaderExit(exit_code)
+    if not self:isDeviceSupported() then
+        return
+    end
+
+    if exit_code and KoboBluetooth.EXIT_CODES_KEEPING_BLUETOOTH[exit_code] then
+        logger.info("KoboBluetooth: KOReader exits with code", exit_code, "and comes back, leaving Bluetooth as it is")
+
+        return
+    end
+
+    if self:isBluetoothEnabled() then
+        logger.info("KoboBluetooth: KOReader exits with code", exit_code, ", turning Bluetooth off")
+        self:turnBluetoothOff(false)
+
+        return
+    end
+
+    if self.enable_in_progress then
+        logger.warn("KoboBluetooth: KOReader exits while Bluetooth is being enabled, it may stay on")
+    end
+end
+
+---
 --- Checks if Bluetooth control is supported on this device.
 --- Base implementation returns false. Subclasses should override.
 --- @return boolean True if device is supported, false otherwise.
@@ -135,6 +199,7 @@ function KoboBluetooth:initWithPlugin(plugin)
 
     logger.info("KoboBluetooth: Initialized on MTK device")
 
+    self:_installExitHook()
     self:_cleanup(false)
 
     self.is_closed = false
@@ -525,7 +590,7 @@ end
 
 ---
 --- True while the plugin may power the Wi-Fi function of the shared radio chip
---- for Bluetooth (MTK devices, from the start of an enable with Wi-Fi off
+--- for Bluetooth (MTK devices and Clara 2E, from the start of an enable with Wi-Fi off
 --- until the adapter is up and any power the plugin added is released).
 --- Other plugins that want Wi-Fi can read it and wait for the
 --- "BluetoothWifiReleased" event instead of racing the plugin.
@@ -545,6 +610,53 @@ function KoboBluetooth.setWifiBorrowed(borrowed)
     end
 end
 
+--- Polls before enabling Bluetooth, when KOReader is restoring Wi-Fi after a
+--- wake-up: how often to check that Wi-Fi is up, and for how many checks.
+KoboBluetooth.WIFI_RESTORE_POLL_SECONDS = 0.25
+KoboBluetooth.WIFI_RESTORE_MAX_POLLS = 40
+
+---
+--- Whether KOReader itself is bringing Wi-Fi up right now, so the plugin must
+--- neither power the chip nor turn anything off afterwards.
+--- NetworkListener:onResume runs restoreWifiAsync() plus a connectivity check
+--- when "auto restore Wi-Fi" is on; a pending connection means someone used
+--- NetworkMgr:enableWifi() / turnOnWifi().
+--- @param is_resume boolean True when called from the resume path
+--- @return boolean
+function KoboBluetooth:_isWifiBeingRestored(is_resume)
+    if NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check then
+        return true
+    end
+
+    return is_resume == true and NetworkMgr.wifi_was_on == true and G_reader_settings:isTrue("auto_restore_wifi")
+end
+
+---
+--- Waits (polling) until KOReader's Wi-Fi restore has powered the chip, then
+--- runs the callback. Gives up waiting after WIFI_RESTORE_MAX_POLLS and runs
+--- it anyway: the restore may have failed, and Bluetooth can still come up.
+--- @param poll_count number Polls done so far
+--- @param callback function Run once Wi-Fi is up or the wait is over
+function KoboBluetooth:_waitForWifiThen(poll_count, callback)
+    if NetworkMgr:isWifiOn() then
+        logger.dbg("KoboBluetooth: Wi-Fi is up after", poll_count, "polls")
+        callback()
+
+        return
+    end
+
+    if poll_count >= KoboBluetooth.WIFI_RESTORE_MAX_POLLS then
+        logger.warn("KoboBluetooth: Wi-Fi did not come up, enabling Bluetooth anyway")
+        callback()
+
+        return
+    end
+
+    UIManager:scheduleIn(KoboBluetooth.WIFI_RESTORE_POLL_SECONDS, function()
+        self:_waitForWifiThen(poll_count + 1, callback)
+    end)
+end
+
 ---
 --- Whether the Bluetooth processes run already. initWithPlugin starts them when
 --- it finds Bluetooth on, which can happen while the poll of an asynchronous
@@ -562,13 +674,16 @@ end
 --- started it owns it.
 --- @param is_resume boolean True if called from resume context, false for manual turn-on
 --- @param initial_wifi_was_on boolean Whether WiFi was on before Bluetooth enable
-function KoboBluetooth:_restoreWifiState(is_resume, initial_wifi_was_on)
+--- @param is_enabled boolean True if the adapter came up, false if the wait timed out
+function KoboBluetooth:_restoreWifiState(is_resume, initial_wifi_was_on, is_enabled)
     logger.dbg(
         "KoboBluetooth: nothing to restore for Wi-Fi",
         "is_resume:",
         is_resume,
         "initial_wifi_was_on:",
-        initial_wifi_was_on
+        initial_wifi_was_on,
+        "is_enabled:",
+        is_enabled
     )
 end
 
@@ -610,7 +725,7 @@ function KoboBluetooth:_pollForBluetoothEnabledAndRestoreWifi(
                 self.bluetooth_standby_prevented = false
             end
 
-            self:_restoreWifiState(is_resume, initial_wifi_was_on)
+            self:_restoreWifiState(is_resume, initial_wifi_was_on, false)
 
             return
         end
@@ -634,7 +749,7 @@ function KoboBluetooth:_pollForBluetoothEnabledAndRestoreWifi(
     if self.is_closed then
         logger.info("KoboBluetooth: Bluetooth enabled while the plugin is closed, the next init starts the processes")
         self.enable_completion_deferred = on_complete
-        self:_restoreWifiState(is_resume, initial_wifi_was_on)
+        self:_restoreWifiState(is_resume, initial_wifi_was_on, true)
 
         return
     end
@@ -654,7 +769,7 @@ function KoboBluetooth:_pollForBluetoothEnabledAndRestoreWifi(
         self.input_handler:autoOpenConnectedDevices(self.device_manager:getDevices())
     end
 
-    self:_restoreWifiState(is_resume, initial_wifi_was_on)
+    self:_restoreWifiState(is_resume, initial_wifi_was_on, true)
 
     if on_complete then
         logger.dbg("KoboBluetooth: executing on_complete callback")
@@ -1980,6 +2095,16 @@ function KoboBluetooth:refreshDeviceOptionsMenu(menu_widget, device_info)
 end
 
 ---
+--- Redraws KOReader's menu if it is still open. The menu redraws itself right
+--- after a tap, which is too early for an enable that completes asynchronously.
+--- @param touchmenu_instance table|nil Menu that invoked the callback
+function KoboBluetooth:_refreshTouchMenu(touchmenu_instance)
+    if touchmenu_instance and UIManager:isWidgetShown(touchmenu_instance.show_parent) then
+        touchmenu_instance:updateItems()
+    end
+end
+
+---
 --- Registers Bluetooth submenu under Network settings.
 --- Only adds menu if device is supported.
 --- @param menu_items table Menu items table to populate.
@@ -1997,11 +2122,13 @@ function KoboBluetooth:addToMainMenu(menu_items)
                 checked_func = function()
                     return self:isBluetoothEnabled()
                 end,
-                callback = function()
+                callback = function(touchmenu_instance)
                     if self:isBluetoothEnabled() then
                         self:turnBluetoothOff()
                     else
-                        self:turnBluetoothOn()
+                        self:turnBluetoothOn(false, function()
+                            self:_refreshTouchMenu(touchmenu_instance)
+                        end)
                     end
                 end,
             },
@@ -2413,6 +2540,7 @@ end
 --- Factory method to create device-specific Bluetooth instance.
 --- Detects the device type and returns the appropriate implementation.
 --- For Libra 2 devices, returns Libra2Bluetooth subclass.
+--- For Clara 2E devices, returns Clara2EBluetooth subclass.
 --- For MTK devices, returns MTKBluetooth subclass.
 --- For unsupported devices, returns base KoboBluetooth instance.
 --- @return self Device-specific instance
@@ -2421,6 +2549,10 @@ function KoboBluetooth.create()
         local Libra2Bluetooth = require("src/lib/bluetooth/implementations/libra2_bluetooth")
 
         return Libra2Bluetooth:new()
+    elseif Device:isKobo() and Device.model == "Kobo_goldfinch" then
+        local Clara2EBluetooth = require("src/lib/bluetooth/implementations/clara2e_bluetooth")
+
+        return Clara2EBluetooth:new()
     elseif Device:isKobo() and Device.isMTK() then
         local MTKBluetooth = require("src/lib/bluetooth/implementations/mtk_bluetooth")
 

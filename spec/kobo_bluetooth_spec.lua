@@ -248,6 +248,130 @@ describe("KoboBluetooth", function()
             end)
         end)
 
+        describe("exit hook", function()
+            local original_device_exit
+            local device_exit_calls
+            local turn_off_calls
+
+            local function createSpiedInstance()
+                local instance = KoboBluetooth.create()
+                instance:initWithPlugin(mock_plugin)
+                UIManager:_reset()
+
+                instance.turnBluetoothOff = function(_, show_popup)
+                    table.insert(turn_off_calls, show_popup)
+                end
+
+                return instance
+            end
+
+            before_each(function()
+                original_device_exit = Device.exit
+                Device._kobo_bluetooth_original_exit = nil
+                device_exit_calls = 0
+                turn_off_calls = {}
+                Device.exit = function()
+                    device_exit_calls = device_exit_calls + 1
+                end
+            end)
+
+            after_each(function()
+                Device.exit = original_device_exit
+                Device._kobo_bluetooth_original_exit = nil
+                UIManager._exit_code = nil
+            end)
+
+            it("turns Bluetooth off without a popup when KOReader exits to Nickel", function()
+                setMockPopenOutput("variant boolean true")
+                createSpiedInstance()
+                UIManager._exit_code = 0
+
+                Device:exit()
+
+                assert.are.same({ false }, turn_off_calls)
+                assert.are.equal(1, device_exit_calls)
+            end)
+
+            it("turns Bluetooth off on a power-off or reboot", function()
+                setMockPopenOutput("variant boolean true")
+                createSpiedInstance()
+                UIManager._exit_code = 88
+
+                Device:exit()
+
+                assert.are.equal(1, #turn_off_calls)
+            end)
+
+            it("turns Bluetooth off when the exit code is unknown", function()
+                setMockPopenOutput("variant boolean true")
+                createSpiedInstance()
+
+                Device:exit()
+
+                assert.are.equal(1, #turn_off_calls)
+            end)
+
+            it("leaves Bluetooth on for a restart and for USB mode", function()
+                setMockPopenOutput("variant boolean true")
+                createSpiedInstance()
+
+                UIManager._exit_code = 85
+                Device:exit()
+                UIManager._exit_code = 86
+                Device:exit()
+
+                assert.are.equal(0, #turn_off_calls)
+                assert.are.equal(2, device_exit_calls)
+            end)
+
+            it("does nothing when Bluetooth is off", function()
+                setMockPopenOutput("variant boolean false")
+                createSpiedInstance()
+                UIManager._exit_code = 0
+
+                Device:exit()
+
+                assert.are.equal(0, #turn_off_calls)
+                assert.are.equal(1, device_exit_calls)
+            end)
+
+            it("is installed once although initWithPlugin runs again", function()
+                setMockPopenOutput("variant boolean true")
+                local instance = createSpiedInstance()
+                instance:initWithPlugin(mock_plugin)
+                UIManager._exit_code = 0
+
+                Device:exit()
+
+                assert.are.equal(1, #turn_off_calls)
+                assert.are.equal(1, device_exit_calls)
+            end)
+
+            it("still exits when turning Bluetooth off raises an error", function()
+                setMockPopenOutput("variant boolean true")
+                local instance = createSpiedInstance()
+                instance.turnBluetoothOff = function()
+                    error("boom")
+                end
+                UIManager._exit_code = 0
+
+                Device:exit()
+
+                assert.are.equal(1, device_exit_calls)
+            end)
+
+            it("is not installed on unsupported devices", function()
+                Device._isMTK = false
+                Device.isKobo = function()
+                    return false
+                end
+                local instance = KoboBluetooth.create()
+                instance:initWithPlugin(mock_plugin)
+
+                assert.is_nil(Device._kobo_bluetooth_original_exit)
+            end)
+        end)
+
         describe("onSuspend", function()
             it("should turn off Bluetooth when suspending and device is supported and Bluetooth is enabled", function()
                 setMockPopenOutput("variant boolean true")
@@ -2386,7 +2510,7 @@ describe("KoboBluetooth", function()
 
                 assert.is_false(result)
                 -- Should show connecting message and then error message
-                assert.are.equal(2, #UIManager._shown_widgets)
+                assert.are.equal(2, #UIManager._show_calls)
             end)
 
             it("should return false if device already connected", function()
@@ -2422,7 +2546,7 @@ describe("KoboBluetooth", function()
 
                 assert.is_false(result)
                 -- Should show connecting message and then error message
-                assert.are.equal(2, #UIManager._shown_widgets)
+                assert.are.equal(2, #UIManager._show_calls)
             end)
 
             it("should call input handler on successful connection", function()

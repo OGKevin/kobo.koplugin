@@ -34,6 +34,20 @@ describe("DbusAdapter factory", function()
             assert.is_true(result)
         end)
 
+        it("should load Clara 2E adapter for Clara 2E devices", function()
+            Device.model = "Kobo_goldfinch"
+            local Clara2EAdapter = require("src/lib/bluetooth/adapters/clara2e_adapter")
+            local original = Clara2EAdapter.isEnabled
+            Clara2EAdapter.isEnabled = function()
+                return "clara2e"
+            end
+
+            local result = require("src/lib/bluetooth/dbus_adapter").isEnabled()
+            Clara2EAdapter.isEnabled = original
+
+            assert.are.equal("clara2e", result)
+        end)
+
         it("should load MTK adapter for MTK devices", function()
             Device._isMTK = true
             setMockPopenOutput("variant boolean true")

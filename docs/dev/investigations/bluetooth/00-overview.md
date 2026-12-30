@@ -18,3 +18,4 @@ types.
 - D-Bus service: `org.bluez`
 - Standard Bluetooth operations
 - See [Libra 2 Documentation](./libra-2/00-overview.md)
+- See [Clara 2E Documentation](./clara-2e/00-overview.md)
