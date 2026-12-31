@@ -61,4 +61,46 @@ describe("CacheManager", function()
             assert.equals("", contents)
         end)
     end)
+
+    describe("temporary files and markers", function()
+        local cache_dir, book_path, paths
+
+        before_each(function()
+            book_path = uniquePath()
+            cache_dir = book_path:match("^(.*)/[^/]+$")
+            paths = { book_path, book_path .. ".tmp", book_path .. ".incomplete" }
+
+            local names = {}
+            for _, path in ipairs(paths) do
+                assert(io.open(path, "w")):close()
+                table.insert(names, path:match("[^/]+$"))
+            end
+
+            lfs._setFileState(cache_dir, { attributes = { mode = "directory" } })
+            lfs._setDirectoryContents(cache_dir, names)
+        end)
+
+        after_each(function()
+            for _, path in ipairs(paths) do
+                os.remove(path)
+            end
+        end)
+
+        it("are not counted as books in the cache statistics", function()
+            local stats = CacheManager:getCacheStats(cache_dir)
+
+            assert.equals(1, stats.count)
+            assert.equals(book_path, stats.books[1].path)
+        end)
+
+        it("are deleted by clearAll without being counted", function()
+            local deleted, errors = CacheManager:clearAll(cache_dir)
+
+            assert.equals(1, deleted)
+            assert.equals(0, errors)
+            for _, path in ipairs(paths) do
+                assert.is_nil(io.open(path, "r"))
+            end
+        end)
+    end)
 end)

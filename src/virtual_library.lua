@@ -362,6 +362,7 @@ end
 --- If the book is already decrypted (cached), returns the cached path.
 --- If the book is not encrypted, returns the real file path.
 --- Shows a progress indicator while decrypting.
+--- A partly decrypted book is returned with a warning and decrypted again on the next call.
 --- @param book_id string: Book ContentID to decrypt.
 --- @return string|nil: Path to decrypted file, or real path if not encrypted, or nil on error.
 function VirtualLibrary:decryptIfNeeded(book_id)
@@ -418,18 +419,28 @@ function VirtualLibrary:decryptIfNeeded(book_id)
     local output_path = CacheManager:getCachePath(book_id, cache_dir)
     local input_path = kobo_dir .. "/kepub/" .. book_id
 
-    local success, err = KoboKDRM:decryptBook(book_id, input_path, output_path, kobo_dir, db_path)
+    local success, message = CacheManager:storeDecryptedBook(book_id, cache_dir, function(temp_path)
+        return KoboKDRM:decryptBook(book_id, input_path, temp_path, kobo_dir, db_path)
+    end)
 
     UIManager:close(decrypt_msg)
 
     if not success then
-        logger.err("KoboPlugin: Failed to decrypt book:", book_id, "error:", err)
+        logger.err("KoboPlugin: Failed to decrypt book:", book_id, "error:", message)
         UIManager:show(InfoMessage:new({
-            text = "Failed to decrypt book:\n\n" .. (err or "Unknown error"),
+            text = "Failed to decrypt book:\n\n" .. (message or "Unknown error"),
             timeout = 5,
         }))
 
         return nil
+    end
+
+    if message then
+        logger.warn("KoboPlugin: Book is incomplete:", book_id, message)
+        UIManager:show(InfoMessage:new({
+            text = "Some parts of this book could not be decrypted.\n\nIt may not display correctly.",
+            timeout = 5,
+        }))
     end
 
     logger.info("KoboPlugin: Successfully decrypted book to:", output_path)

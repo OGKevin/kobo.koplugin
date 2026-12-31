@@ -358,7 +358,9 @@ function KoboKDRM:decryptBook(book_id, input_path, output_path, kobo_dir, db_pat
         local file_path = entry.path
         local file_content = input_arc:extractToMemory(entry.index)
 
-        if not file_content then
+        if entry.mode == "directory" then
+            logger.dbg("KoboKDRM: Skipping directory entry:", file_path)
+        elseif not file_content then
             logger.warn("KoboKDRM: Could not read file:", file_path)
             files_failed = files_failed + 1
         else
