@@ -7,6 +7,7 @@ local patch_path = patch_info.source:match("^@(.+)$")
 local koreader_root = patch_path:match("^(.+)/patches/[^/]+$")
 
 local PatternUtils = dofile(koreader_root .. "/plugins/kobo.koplugin/src/lib/pattern_utils.lua")
+local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 
 local plugin_settings = G_reader_settings:readSetting("kobo_plugin") or { enable_virtual_library = true }
@@ -45,6 +46,15 @@ local function getAllKepubPaths()
     return paths
 end
 
+--- Check if a file is an extensionless file directly inside a directory
+local function isExtensionlessFileInDir(file, dir)
+    local escaped_dir = PatternUtils.escape(dir)
+    local is_in_dir = file:match("^" .. escaped_dir .. "/[^/]+$")
+    local has_no_extension = not file:match("%.[^/]+$")
+
+    return is_in_dir and has_no_extension
+end
+
 -- Check if a file is a kepub file (extensionless file in kepub directory)
 local function isKepubFile(file)
     if not file or type(file) ~= "string" then
@@ -53,18 +63,38 @@ local function isKepubFile(file)
 
     -- Check against all possible kepub paths
     for _, kepub_path in ipairs(getAllKepubPaths()) do
-        local escaped_kepub_path = PatternUtils.escape(kepub_path)
-
-        -- Match files in kepub directory with no extension
-        local is_in_kepub_dir = file:match("^" .. escaped_kepub_path .. "/[^/]+$")
-        local has_no_extension = not file:match("%.[^/]+$")
-
-        if is_in_kepub_dir and has_no_extension then
+        if isExtensionlessFileInDir(file, kepub_path) then
             return true
         end
     end
 
     return false
+end
+
+--- Check if a file is a DRM cache file (extensionless file in DRM cache directory)
+local function isDrmCacheFile(file)
+    if not file or type(file) ~= "string" then
+        return false
+    end
+
+    if plugin_settings.enable_drm_decryption ~= true then
+        return false
+    end
+
+    local drm_cache_dir = plugin_settings.drm_cache_dir or "/tmp/kobo.koplugin.cache"
+    drm_cache_dir = drm_cache_dir:gsub("/+$", "")
+
+    return isExtensionlessFileInDir(file, drm_cache_dir)
+end
+
+--- Check if a DRM cache file exists and is non-empty
+local function isAvailableDrmCacheFile(file)
+    if not isDrmCacheFile(file) then
+        return false
+    end
+
+    local attr = lfs.attributes(file)
+    return attr and attr.mode == "file" and attr.size > 0
 end
 
 -- Patch require() to intercept DocumentRegistry and ReaderPageMap
@@ -80,7 +110,7 @@ _G.require = function(modname)
         if not DocumentRegistry._kepub_patched_hasProvider then
             local original_hasProvider = DocumentRegistry.hasProvider
             DocumentRegistry.hasProvider = function(self, file, provider_name)
-                if isKepubFile(file) then
+                if isKepubFile(file) or isAvailableDrmCacheFile(file) then
                     logger.dbg("KoboPlugin Startup Patch: Opening kepub file:", file)
                     return true
                 end
@@ -93,7 +123,7 @@ _G.require = function(modname)
         if not DocumentRegistry._kepub_patched_getProvider then
             local original_getProvider = DocumentRegistry.getProvider
             DocumentRegistry.getProvider = function(self, file, force_provider)
-                if not isKepubFile(file) then
+                if not isKepubFile(file) and not isAvailableDrmCacheFile(file) then
                     return original_getProvider(self, file, force_provider)
                 end
 
@@ -117,25 +147,35 @@ _G.require = function(modname)
             local original_getSidecarFilename = DocSettings.getSidecarFilename
 
             DocSettings.getSidecarFilename = function(doc_path)
-                -- Check if this is a kepub file in kepub directory
-                if doc_path and type(doc_path) == "string" then
-                    for _, kepub_path in ipairs(getAllKepubPaths()) do
-                        local escaped_kepub_path = PatternUtils.escape(kepub_path)
-                        local is_in_kepub_dir = doc_path:match("^" .. escaped_kepub_path .. "/[^/]+$")
-                        local has_no_extension = not doc_path:match("%.[^/]+$")
-
-                        if is_in_kepub_dir and has_no_extension then
-                            -- Add .kepub.epub extension for sidecar lookup
-                            local doc_with_ext = doc_path .. ".kepub.epub"
-                            return original_getSidecarFilename(doc_with_ext)
-                        end
-                    end
+                if isKepubFile(doc_path) or isDrmCacheFile(doc_path) then
+                    local doc_with_ext = doc_path .. ".kepub.epub"
+                    return original_getSidecarFilename(doc_with_ext)
                 end
 
                 return original_getSidecarFilename(doc_path)
             end
 
             DocSettings._kepub_patched_getSidecarFilename = true
+        end
+
+        if not DocSettings._kepub_patched_getSidecarDir then
+            local original_getSidecarDir = DocSettings.getSidecarDir
+
+            DocSettings.getSidecarDir = function(ds_self, doc_path, force_location)
+                if isDrmCacheFile(doc_path) then
+                    local location = force_location or G_reader_settings:readSetting("document_metadata_folder", "doc")
+
+                    if location == "hash" then
+                        return original_getSidecarDir(ds_self, doc_path, "hash")
+                    end
+
+                    return original_getSidecarDir(ds_self, doc_path .. ".epub", "dir")
+                end
+
+                return original_getSidecarDir(ds_self, doc_path, force_location)
+            end
+
+            DocSettings._kepub_patched_getSidecarDir = true
         end
     end
 
