@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/OGKevin/kobo.koplugin/compare/v0.5.0...v0.5.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **drm:** open cached decrypted books after a restart ([#248](https://github.com/OGKevin/kobo.koplugin/issues/248)) ([49c13e0](https://github.com/OGKevin/kobo.koplugin/commit/49c13e0b771766b01e98ce7f42a35e94f1677b6b))
+
 ## [0.5.0](https://github.com/OGKevin/kobo.koplugin/compare/v0.4.1...v0.5.0) (2026-12-30)
 
 ### Features
