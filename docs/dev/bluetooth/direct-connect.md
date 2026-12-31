@@ -47,10 +47,112 @@ The attempt budget is `DIRECT_CONNECT_MAX_ATTEMPTS` (2) when a single device is 
 attempt when several are, whether or not the others are connected (see below). A manual "Connect"
 sets the budget to zero and, while an attempt is pending, waits for it
 (`_connectAfterPendingAttempt`); the waiting request is dropped if Bluetooth is turned off or the
-instance closes meanwhile. `onRssiPropertyChanged` skips a device with an open reader or one the
-pending attempt is contacting, so no second request is made for a connection that is about to
-succeed; in the latter case the reading is forgotten, so the next one is acted on once the attempt
-is over.
+instance closes meanwhile. `onRssiPropertyChanged` skips a device with an open reader, and makes no
+request while a background attempt is pending, whichever device that attempt is contacting: the
+reading is forgotten, so the next one is acted on once the attempt is over.
+
+## Nothing waits on the UI thread
+
+KOReader runs plugins on its UI thread: while the plugin waits there, nothing on screen reacts.
+Everything the plugin does on its own (opening connected devices when it starts, reacting to a
+`Connected` signal, auto-connect) is therefore done without waiting. Only connections the user asks
+for wait, see [What still blocks](#what-still-blocks).
+
+Two observations on a Clara BW with WX02 ring remotes led to this, and the decisions listed under
+each follow from them. The excerpts are from KOReader's `crash.log`.
+
+### `Connected` does not mean an input node exists
+
+The Bluetooth service at times reports a paired remote as connected although the plugin has not
+asked for a connection and the remote has no input node. In the six cases logged the flag was gone
+again within five seconds. It shows up in the device list that is read when the plugin starts:
+
+```
+19:45:16 InputDeviceHandler: Found connected device on startup: WX02
+19:45:16 InputDeviceHandler: No input node yet for WX02
+19:45:19 DbusMonitor: Property changes for 1D:01:FF:5A:0E:F6 : Connected=false
+```
+
+and as a `Connected=true` signal while the plugin runs. Here the service had just answered a connect
+request with "already connected":
+
+```
+15:52:34 MtkAdapter: Connecting to device: /org/bluez/hci0/dev_1D_01_FF_5A_0E_F6
+Error org.bluez.Error.AlreadyConnected: already connected
+15:52:37 DbusMonitor: Property changes for 1D:01:FF:5A:0E:F6 : Connected=true
+15:52:37 KoboBluetooth: Auto-opening input device for WX02
+15:52:37 InputDeviceHandler: No input node yet for WX02
+15:52:39 DbusMonitor: Property changes for 1D:01:FF:5A:0E:F6 : Connected=false
+```
+
+A wait for a node that never appears lasts its full length, so:
+
+- **The wait for an input node is a scheduled task, not a sleep.** The node is looked for at once
+  and then twice a second for five seconds. The wait ends early when the flag goes back to false or
+  when the device has been opened some other way.
+- **When the plugin starts, a device reported as connected is opened only on a node that matches
+  it** by address or name. The fallback node is not used: the flag may be stale, or the device may
+  be one that never has an input node, such as headphones.
+- **After a `Connected=true` signal the node is chosen as for a manual connect**: a node that
+  matches the device, else a Bluetooth input node that appeared after the signal, and after the last
+  look the auto-detected node.
+- **"Stop auto-connect after connection" still counts a reported connection**, with or without an
+  input node. With a stale flag, auto-connect therefore starts when `Connected=false` arrives. A
+  stale flag and a connected device without input cannot be told apart at that moment.
+- **When KOReader initialises the plugin again** (it does when switching between file manager and
+  reader), pending waits end and new ones start for the devices that are reported as connected then.
+
+### A connect request takes seconds to return
+
+`Device1.Connect` returns when the connection is up or has failed. Made synchronously, four connects
+to a remote that was switched on took 1, 6, 8 and 11 seconds:
+
+```
+18:56:51 MtkAdapter: Connecting to device: /org/bluez/hci0/dev_B7_55_EF_E0_3C_EA
+18:56:59 DeviceManager: Successfully connected to WX02
+```
+
+So:
+
+- **Auto-connect makes the request in a background process** when the scan reports a paired remote
+  nearby, as the loop does for its own attempts. Discovery keeps running meanwhile: a remote the
+  scan has just reported answers at once.
+- **The outcome of the request is not reported back.** The input is opened when its node exists, by
+  the loop or on the `Connected=true` signal, whichever comes first, and "(name) ready" is shown.
+  "Connected to …" and "Failed to connect to …" are not shown for auto-connect. A request that fails
+  shows nothing, and the remote is tried again on a later reading.
+
+  ```
+  15:50:05 KoboBluetooth: Auto-connecting to nearby paired device: WX02
+  15:50:05 MtkAdapter: Connecting to device in background: /org/bluez/hci0/dev_1D_01_FF_5A_0E_F6
+  15:50:11 DbusMonitor: Property changes for 1D:01:FF:5A:0E:F6 : Connected=true
+  15:50:11 KoboBluetooth: Auto-opening input device for WX02
+  15:50:11 BluetoothInputReader: Opened /dev/input/event3 fd: 8
+  ```
+
+- **One request at a time.** The stack handles one connection at a time (see below), so for 16
+  seconds after a request further readings make none (the reading is forgotten, so the next one is
+  acted on), the loop makes no attempt of its own and a manual "Connect" waits.
+- **The loop does not know about the request after KOReader initialises the plugin again.** It
+  starts with a new attempt budget, as on every initialisation with Bluetooth on, and its attempt
+  can meet the pending request. The stack refuses the second one and the input still opens:
+
+  ```
+  15:50:51 KoboBluetooth: Auto-connecting to nearby paired device: WX02
+  15:50:51 MtkAdapter: Connecting to device in background: /org/bluez/hci0/dev_1D_01_FF_5A_0E_F6
+  15:50:54 KoboBluetooth: Initialized on MTK device
+  15:50:54 KoboBluetooth: Starting direct connect loop, attempts: 2
+  15:50:55 MtkAdapter: Connecting to device in background: /org/bluez/hci0/dev_1D_01_FF_5A_0E_F6
+  Error org.bluez.Error.InProgress: auto-pairing in progress
+  15:50:58 KoboBluetooth: Input node present for WX02 - opening without waiting for D-Bus
+  15:50:58 BluetoothInputReader: Opened /dev/input/event3 fd: 16
+  ```
+
+### What still blocks
+
+Connections the user asks for (scan results and paired devices menus, dispatcher action) make the
+D-Bus call on the UI thread, show their messages and then wait up to five seconds for the input
+node.
 
 ## What the MTK stack does
 
