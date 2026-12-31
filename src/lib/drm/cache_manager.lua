@@ -72,7 +72,7 @@ function CacheManager:ensureCachePath(book_id, cache_dir)
 
     logger.dbg("CacheManager: Ensuring cache file exists:", full_path)
 
-    local file = io.open(full_path, "w")
+    local file = io.open(full_path, "a")
     if file then
         file:close()
     end
